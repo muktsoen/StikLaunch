@@ -1,0 +1,222 @@
+diff --git a/StikDebug/Device/JITEnableContext.swift b/StikDebug/Device/JITEnableContext.swift
+index 6d29a2f..e416cb1 100644
+--- a/StikDebug/Device/JITEnableContext.swift
++++ b/StikDebug/Device/JITEnableContext.swift
+@@ -912,6 +912,34 @@ final class JITEnableContext {
+         }
+     }
+ 
++    /// Launches an app with custom launch arguments (argv) passed to the target process.
++    func launchAppWithArguments(_ bundleID: String, arguments: [String], logger: LogFunc? = nil) -> Bool {
++        do {
++            let pid = try withConnectedRemoteServer { remoteServer in
++                try withProcessControl(remoteServer: remoteServer) { processControl in
++                    var pid: UInt64 = 0
++                    let ffiError = bundleID.withCString { bundleIDPointer in
++                        Self.withCStringArray(arguments) { argv, argc in
++                            process_control_launch_app(processControl, bundleIDPointer, nil, 0, argv, argc, false, true, &pid)
++                        }
++                    }
++
++                    if let ffiError {
++                        throw error(from: ffiError, fallback: "Failed to launch app with arguments")
++                    }
++
++                    return pid
++                }
++            }
++
++            emitLog("Launched \(bundleID) with \(arguments.count) argument(s) (PID \(pid))", logger: logger)
++            return true
++        } catch {
++            emitLog(error.localizedDescription, logger: logger)
++            return false
++        }
++    }
++
+     func relaunchApp(_ bundleID: String, logger: LogFunc? = nil) -> Bool {
+         do {
+             let pid = try withConnectedRemoteServer { remoteServer in
+diff --git a/StikDebug/Features/Home/HomeExternalAction.swift b/StikDebug/Features/Home/HomeExternalAction.swift
+index 7d9f0c5..755ef28 100644
+--- a/StikDebug/Features/Home/HomeExternalAction.swift
++++ b/StikDebug/Features/Home/HomeExternalAction.swift
+@@ -28,7 +28,7 @@ enum ProcessKillTarget {
+ enum HomeExternalAction: Identifiable {
+     case enableJIT(JITEnableConfiguration)
+     case killProcess(ProcessKillTarget)
+-    case launchApp(String)
++    case launchApp(String, [String])
+ 
+     var id: String {
+         switch self {
+@@ -36,8 +36,8 @@ enum HomeExternalAction: Identifiable {
+             return "enable-\(configuration.bundleID ?? "")-\(configuration.pid ?? 0)-\(configuration.scriptName ?? "")"
+         case .killProcess(let target):
+             return "kill-\(target)"
+-        case .launchApp(let bundleID):
+-            return "launch-\(bundleID)"
++        case .launchApp(let bundleID, let arguments):
++            return "launch-\(bundleID)-\(arguments.joined(separator: " "))"
+         }
+     }
+ 
+@@ -59,8 +59,11 @@ enum HomeExternalAction: Identifiable {
+             return String(localized: "An external link wants to enable JIT\(scriptText) for \(targetDescription(for: configuration)).")
+         case .killProcess(let target):
+             return String(localized: "An external link wants to kill process \(target.description).")
+-        case .launchApp(let bundleID):
+-            return String(localized: "An external link wants to launch \(bundleID).")
++        case .launchApp(let bundleID, let arguments):
++            if arguments.isEmpty {
++                return String(localized: "An external link wants to launch \(bundleID).")
++            }
++            return String(localized: "An external link wants to launch \(bundleID) with arguments: \(arguments.joined(separator: " ")).")
+         }
+     }
+ 
+diff --git a/StikDebug/Features/InstalledApps/InstalledAppsViewModel.swift b/StikDebug/Features/InstalledApps/InstalledAppsViewModel.swift
+index c4d02dc..4f3f67e 100644
+--- a/StikDebug/Features/InstalledApps/InstalledAppsViewModel.swift
++++ b/StikDebug/Features/InstalledApps/InstalledAppsViewModel.swift
+@@ -137,6 +137,15 @@ final class InstalledAppsViewModel: ObservableObject {
+         }
+     }
+ 
++    func launchWithArguments(bundleID: String, arguments: [String], completion: @escaping (Bool) -> Void) {
++        workQueue.async {
++            let success = JITEnableContext.shared.launchAppWithArguments(bundleID, arguments: arguments)
++            DispatchQueue.main.async {
++                completion(success)
++            }
++        }
++    }
++
+     private func loadCachedApps() {
+         let cachedDebuggable = decode(cacheKeyDebuggable)
+         let cachedNonDebuggable = decode(cacheKeyNonDebuggable)
+diff --git a/StikDebug/Views/HomeView.swift b/StikDebug/Views/HomeView.swift
+index 4003c35..aca096c 100644
+--- a/StikDebug/Views/HomeView.swift
++++ b/StikDebug/Views/HomeView.swift
+@@ -283,7 +283,15 @@ struct HomeView: View {
+             }
+         case "launch-app":
+             if let bundleId = queryValue(["bundle-id", "bundleID", "bundle_id", "bundleId"], in: components) {
+-                pendingExternalURLAction = .launchApp(bundleId)
++                let items = components?.queryItems ?? []
++                var arguments = items
++                    .filter { ["arg", "argument"].contains($0.name.lowercased()) }
++                    .compactMap(\.value)
++                if arguments.isEmpty,
++                   let inline = items.first(where: { ["args", "arguments"].contains($0.name.lowercased()) })?.value {
++                    arguments = inline.split(whereSeparator: { $0.isWhitespace }).map(String.init)
++                }
++                pendingExternalURLAction = .launchApp(bundleId, arguments)
+             }
+         default:
+             break
+@@ -326,10 +334,14 @@ struct HomeView: View {
+                     }
+                 }
+             }
+-        case .launchApp(let bundleID):
++        case .launchApp(let bundleID, let arguments):
+             Haptics.medium()
+             DispatchQueue.global(qos: .userInitiated).async {
+-                let _ = JITEnableContext.shared.launchAppWithoutDebug(bundleID, logger: nil)
++                if arguments.isEmpty {
++                    let _ = JITEnableContext.shared.launchAppWithoutDebug(bundleID, logger: nil)
++                } else {
++                    let _ = JITEnableContext.shared.launchAppWithArguments(bundleID, arguments: arguments, logger: nil)
++                }
+             }
+         }
+     }
+diff --git a/StikDebug/Views/InstalledAppsListView.swift b/StikDebug/Views/InstalledAppsListView.swift
+index 83e285f..7ca92ab 100644
+--- a/StikDebug/Views/InstalledAppsListView.swift
++++ b/StikDebug/Views/InstalledAppsListView.swift
+@@ -38,6 +38,9 @@ struct InstalledAppsListView: View {
+     @State private var debuggableSearchText = ""
+     @State private var launchSearchText = ""
+     @State private var prefetchedBundleIDs: Set<String> = []
++    @State private var showArgumentLaunchPrompt = false
++    @State private var argumentBundleID = "com.apple.TestFlight"
++    @State private var argumentLine = "-ServerRoot " 
+ 
+     private static let maxFavorites = 4
+     private static let maxSystemPins = 8
+@@ -93,6 +96,26 @@ struct InstalledAppsListView: View {
+             .toolbar {
+                 leadingToolbarItem
+                 trailingToolbarItem
++                ToolbarItem(placement: .topBarTrailing) {
++                    Button {
++                        showArgumentLaunchPrompt = true
++                    } label: {
++                        Image(systemName: "terminal")
++                    }
++                    .accessibilityLabel(Text("Launch with Arguments"))
++                }
++            }
++            .alert(Text("Launch with Arguments"), isPresented: $showArgumentLaunchPrompt) {
++                TextField(Text("Bundle ID"), text: $argumentBundleID)
++                    .textInputAutocapitalization(.never)
++                    .autocorrectionDisabled()
++                TextField(Text("Arguments (space separated)"), text: $argumentLine)
++                    .textInputAutocapitalization(.never)
++                    .autocorrectionDisabled()
++                Button(Text("Launch")) { startLaunchingWithArguments() }
++                Button(Text("Cancel"), role: .cancel) {}
++            } message: {
++                Text("Arguments are passed to the app as argv, split on spaces.")
+             }
+     }
+ 
+@@ -469,6 +492,45 @@ struct InstalledAppsListView: View {
+         }
+     }
+ 
++    private func startLaunchingWithArguments() {
++        let bundleID = argumentBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !bundleID.isEmpty, !launchingBundles.contains(bundleID) else {
++            return
++        }
++        let arguments = argumentLine
++            .split(whereSeparator: { $0.isWhitespace })
++            .map(String.init)
++
++        launchingBundles.insert(bundleID)
++        Haptics.selection()
++
++        viewModel.launchWithArguments(bundleID: bundleID, arguments: arguments) { success in
++            launchingBundles.remove(bundleID)
++
++            let message = success
++                ? String(format: "Launch request sent for %@".localized, bundleID)
++                : String(format: "Launch failed for %@".localized, bundleID)
++            let feedback = LaunchFeedback(message: message, success: success)
++
++            if success {
++                Haptics.light()
++            }
++
++            AccessibilityAnnouncer.announce(message)
++            withAnimation {
++                launchFeedback = feedback
++            }
++
++            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
++                if launchFeedback?.id == feedback.id {
++                    withAnimation {
++                        launchFeedback = nil
++                    }
++                }
++            }
++        }
++    }
++
+     private func toggleSystemPin(bundleID: String, appName: String) {
+         Haptics.light()
+ 

@@ -1,0 +1,80 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_SHA: 63713ea2100660dc7066ee0e8d962858026f97aa
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - name: 1. Checkout
+        uses: actions/checkout@v4
+
+      - name: 2. Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos | tail -3
+
+      - name: 3. Fetch upstream at pinned commit
+        run: |
+          git init upstream
+          cd upstream
+          git remote add origin https://github.com/StikDebug/StikDebug
+          git fetch --depth 1 origin "$UPSTREAM_SHA"
+          git checkout FETCH_HEAD
+          git log -1 --oneline
+
+      - name: 4. Apply launch-arguments patch
+        run: |
+          cd upstream
+          git apply --verbose ../patches/launch-args.patch
+          git diff --stat
+
+      - name: 5. Archive
+        run: |
+          cd upstream
+          xcodebuild clean archive \
+            -project StikDebug.xcodeproj \
+            -scheme "StikDebug" \
+            -configuration Debug \
+            -archivePath build/StikDebug.xcarchive \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            SWIFT_OPTIMIZATION_LEVEL="-Onone" \
+            IPHONEOS_DEPLOYMENT_TARGET=17.4 2>&1 | tee /tmp/xcodebuild.log | tail -40
+          grep -q "ARCHIVE SUCCEEDED" /tmp/xcodebuild.log
+
+      - name: 6. Package unsigned IPA
+        run: |
+          mkdir -p upstream/build/ipa/Payload
+          cp -R upstream/build/StikDebug.xcarchive/Products/Applications/StikDebug.app upstream/build/ipa/Payload/
+          cd upstream/build/ipa
+          zip -qry "$GITHUB_WORKSPACE/StikLaunch-unsigned.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/StikLaunch-unsigned.ipa"
+
+      - name: 7. Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StikLaunch-unsigned-ipa
+          path: StikLaunch-unsigned.ipa
+          retention-days: 90
+
+      - name: 8. Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: /tmp/xcodebuild.log
+          retention-days: 14
