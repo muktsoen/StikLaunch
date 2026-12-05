@@ -161,14 +161,14 @@ index 83e285f..7ca92ab 100644
 +                }
 +            }
 +            .alert(Text("Launch with Arguments"), isPresented: $showArgumentLaunchPrompt) {
-+                TextField(Text("Bundle ID"), text: $argumentBundleID)
++                TextField("Bundle ID", text: $argumentBundleID)
 +                    .textInputAutocapitalization(.never)
 +                    .autocorrectionDisabled()
-+                TextField(Text("Arguments (space separated)"), text: $argumentLine)
++                TextField("Arguments (space separated)", text: $argumentLine)
 +                    .textInputAutocapitalization(.never)
 +                    .autocorrectionDisabled()
-+                Button(Text("Launch")) { startLaunchingWithArguments() }
-+                Button(Text("Cancel"), role: .cancel) {}
++                Button("Launch") { startLaunchingWithArguments() }
++                Button("Cancel", role: .cancel) {}
 +            } message: {
 +                Text("Arguments are passed to the app as argv, split on spaces.")
              }
