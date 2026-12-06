@@ -32,10 +32,11 @@ jobs:
           git checkout FETCH_HEAD
           git log -1 --oneline
 
-      - name: 4. Apply launch-arguments patch
+      - name: 4. Apply patches
         run: |
           cd upstream
           git apply --verbose ../patches/launch-args.patch
+          git apply --verbose ../patches/minimal-ui.patch
           git diff --stat
 
       - name: 5. Archive
@@ -61,14 +62,14 @@ jobs:
           mkdir -p upstream/build/ipa/Payload
           cp -R upstream/build/StikDebug.xcarchive/Products/Applications/StikDebug.app upstream/build/ipa/Payload/
           cd upstream/build/ipa
-          zip -qry "$GITHUB_WORKSPACE/StikLaunch-unsigned.ipa" Payload
-          ls -lh "$GITHUB_WORKSPACE/StikLaunch-unsigned.ipa"
+          zip -qry "$GITHUB_WORKSPACE/StikLaunch-minimal.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/StikLaunch-minimal.ipa"
 
       - name: 7. Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: StikLaunch-unsigned-ipa
-          path: StikLaunch-unsigned.ipa
+          name: StikLaunch-minimal-ipa
+          path: StikLaunch-minimal.ipa
           retention-days: 90
 
       - name: 8. Upload build log on failure

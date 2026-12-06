@@ -1,0 +1,140 @@
+diff --git a/StikDebug/App/StikDebugApp.swift b/StikDebug/App/StikDebugApp.swift
+index 15ceb8e..15d69f3 100644
+--- a/StikDebug/App/StikDebugApp.swift
++++ b/StikDebug/App/StikDebugApp.swift
+@@ -18,7 +18,7 @@ struct StikDebugApp: App {
+ 
+     var body: some Scene {
+         WindowGroup {
+-            MainTabView()
++            SimpleLaunchView()
+                 .task {
+                     await downloadMissingDeveloperDiskImageFiles()
+                 }
+diff --git a/StikDebug/Views/MainTabView.swift b/StikDebug/Views/MainTabView.swift
+index c8b3f1b..d48e9bd 100644
+--- a/StikDebug/Views/MainTabView.swift
++++ b/StikDebug/Views/MainTabView.swift
+@@ -320,3 +320,122 @@ struct MainTabView_Previews: PreviewProvider {
+         MainTabView()
+     }
+ }
++
++// MARK: - SimpleLaunchView
++//
++// StikLaunch 极简界面：只保留「一键启动 TestFlight」与「配对手机」。
++// 其余功能仍在上游代码里，但不再挂到根视图上。
++
++struct SimpleLaunchView: View {
++    private static let bundleID = "com.apple.TestFlight"
++    private static let serverRootKey = "simpleLaunchServerRoot"
++
++    @AppStorage(SimpleLaunchView.serverRootKey) private var serverRoot: String = ""
++    @StateObject private var pairingService = OnDevicePairingService.shared
++    @State private var isShowingPairing = false
++    @State private var isLaunching = false
++    @State private var statusText: String?
++    @State private var statusIsError = false
++
++    private var trimmedServerRoot: String {
++        serverRoot.trimmingCharacters(in: .whitespacesAndNewlines)
++    }
++
++    var body: some View {
++        NavigationStack {
++            VStack(spacing: 18) {
++                Spacer(minLength: 8)
++
++                VStack(alignment: .leading, spacing: 6) {
++                    Text("ServerRoot")
++                        .font(.caption)
++                        .foregroundStyle(.secondary)
++                    TextField("https://…", text: $serverRoot)
++                        .textInputAutocapitalization(.never)
++                        .autocorrectionDisabled()
++                        .keyboardType(.URL)
++                        .textFieldStyle(.roundedBorder)
++                }
++
++                Button {
++                    launch()
++                } label: {
++                    HStack(spacing: 10) {
++                        if isLaunching {
++                            ProgressView().tint(.white)
++                        }
++                        Text(isLaunching ? "正在启动…" : "启动 TestFlight")
++                            .font(.headline)
++                    }
++                    .frame(maxWidth: .infinity)
++                    .padding(.vertical, 18)
++                }
++                .buttonStyle(.borderedProminent)
++                .disabled(isLaunching || trimmedServerRoot.isEmpty)
++
++                Button {
++                    isShowingPairing = true
++                } label: {
++                    Label("配对手机", systemImage: "iphone.and.arrow.forward")
++                        .frame(maxWidth: .infinity)
++                        .padding(.vertical, 10)
++                }
++                .buttonStyle(.bordered)
++
++                if let statusText {
++                    Text(statusText)
++                        .font(.footnote)
++                        .foregroundStyle(statusIsError ? Color.red : Color.secondary)
++                        .multilineTextAlignment(.center)
++                }
++
++                Spacer()
++            }
++            .padding(24)
++            .navigationTitle("StikLaunch")
++            .navigationBarTitleDisplayMode(.inline)
++            .sheet(isPresented: $isShowingPairing) {
++                NavigationStack {
++                    OnDevicePairingView(service: pairingService)
++                        .toolbar {
++                            ToolbarItem(placement: .cancellationAction) {
++                                Button("完成") {
++                                    isShowingPairing = false
++                                }
++                            }
++                        }
++                }
++            }
++        }
++    }
++
++    private func launch() {
++        let arguments = ["-ServerRoot", trimmedServerRoot]
++        let pairingFile = PairingFileStore.prepareURL()
++
++        guard FileManager.default.fileExists(atPath: pairingFile.path) else {
++            statusIsError = true
++            statusText = "还没有配对文件，先点「配对手机」。"
++            return
++        }
++
++        isLaunching = true
++        statusText = nil
++
++        DispatchQueue.global(qos: .userInitiated).async {
++            let succeeded = JITEnableContext.shared.launchAppWithArguments(
++                SimpleLaunchView.bundleID,
++                arguments: arguments,
++                logger: nil
++            )
++
++            DispatchQueue.main.async {
++                isLaunching = false
++                statusIsError = !succeeded
++                statusText = succeeded
++                    ? "已带参数启动 TestFlight。"
++                    : "启动失败。检查 Wi-Fi 反射是否开启，以及配对是否有效。"
++            }
++        }
++    }
++}
