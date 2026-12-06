@@ -1,5 +1,11 @@
 # StikLaunch
 
+**极简版（v0.2.0）**：根视图只剩两样——「启动 TestFlight」大按钮和「配对手机」。
+其余功能（JIT、脚本、进程、位置模拟、日志等）不再出现在界面里。
+
+界面保留一个 ServerRoot 输入框，值存在 UserDefaults，因为按钮必须知道中转地址。
+
+
 给 [StikDebug](https://github.com/StikDebug/StikDebug) 加一个**带参数启动**（launch arguments / argv）入口。
 
 上游的 `launchAppWithoutDebug` 只接受 bundle id，底下 `libidevice_ffi.a` 里的
